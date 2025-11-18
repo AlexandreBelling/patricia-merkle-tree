@@ -4,12 +4,13 @@ import "fmt"
 
 // expandPath returns the full path of the node under the given path prefix in
 // nibble form.
-func expandPath(key [32]byte) Path {
-	res := make(Path, len(key)*2)
-	for i := 0; i < 32; i++ {
+func expandPath(key []byte) Path {
+	res := make(Path, len(key)*2+1)
+	for i := range key {
 		res[2*i+1] = key[i] & 0x0f
 		res[2*i] = key[i] >> 4
 	}
+	res[len(res)-1] = 16
 	return res
 }
 

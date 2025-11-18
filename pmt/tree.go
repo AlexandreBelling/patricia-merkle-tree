@@ -53,7 +53,7 @@ func (t *Tree) DebugPrint() {
 // The newValue can be anything that implements [PmtHashable]. If a node already
 // exists for the corresponding key it is overwritten. Otherwise, it is added.
 // Setting a leaf to NULL is equivalent to removing it from the tree.
-func (t *Tree) SetLeaf(key [32]byte, newValue []byte) {
+func (t *Tree) SetLeaf(key []byte, newValue []byte) {
 	currPostfix := expandPath(key)
 	currPrefix := Path{}
 	t.setLeafSubTree(currPrefix, currPostfix, newValue)
@@ -112,7 +112,7 @@ func updateNullNode(t *Tree, currPrefix, currPostfix Path, newValue []byte) (nod
 
 	// Otherwise, we add a new leaf in place of the current null node which
 	// amounts to an insertion.
-	newLeaf = &LeafNode{Path: currPostfix, Value: newValue}
+	newLeaf = NewLeafNode(currPostfix, newValue)
 	t.Nodes[currPrefix.String()] = newLeaf
 	return nodeAdded, newLeaf
 }
@@ -145,7 +145,7 @@ func updateLeafValue(t *Tree, currPrefix, currPostfix Path, currNode *LeafNode, 
 	}
 
 	// Otherwise, it is an update of the currents node value.
-	newLeaf = &LeafNode{Path: currPostfix, Value: newValue}
+	newLeaf = NewLeafNode(currPostfix, newValue)
 	t.Nodes[currPrefix.String()] = newLeaf
 	return nodeUpdated, newLeaf
 }
@@ -174,14 +174,15 @@ func updateBesideLeafPath(t *Tree, currPrefix, currPostfix Path, currNode *LeafN
 	// to work for both cases.
 	//
 	// Creation of an extension node and a branch node
-	truncatedCurrLeaf := &LeafNode{Path: currNode.Path[1+len(commonPrefix):], Value: currNode.Value}
+	truncatedCurrLeaf := NewLeafNode(currNode.Path[1+len(commonPrefix):], currNode.Value)
 	truncatedCurrLeafPrefix := currPrefix.AppendPath(currNode.Path[:1+len(commonPrefix)])
 	t.Nodes[truncatedCurrLeafPrefix.String()] = truncatedCurrLeaf
 	//
 	// Inserting the new leaf
-	newLeaf := &LeafNode{Path: currPostfix[1+len(commonPrefix):], Value: newValue}
-	newLeafPrefix := currPrefix.AppendPath(currPostfix[:1+len(commonPrefix)])
-	t.Nodes[newLeafPrefix.String()] = newLeaf
+	newLeaf := NewLeafNode(currPostfix[1+len(commonPrefix):], newValue)
+	if len(currPostfix) <= 1+len(commonPrefix) {
+		panic("leaf with a terminated path on a branch; it never happens on Ethereum")
+	}
 	//
 	// Inserting the branch node
 	newBranch := NewBranchNode()
@@ -196,7 +197,7 @@ func updateBesideLeafPath(t *Tree, currPrefix, currPostfix Path, currNode *LeafN
 		return nodeUpdated, newBranch
 	}
 
-	newExtensionNode := &ExtensionNode{Path: commonPrefix, Child: newBranch}
+	newExtensionNode := NewExtensionNode(commonPrefix, newBranch)
 	t.Nodes[currPrefix.String()] = newExtensionNode
 	return nodeUpdated, newExtensionNode
 }
@@ -237,7 +238,7 @@ func updateChildOfExtensionNode(t *Tree, currPrefix, currPostfix Path, currNode 
 		// merge it with the current extension node into a larger leaf
 		// node. We also remove the newly formed leaf node from the
 		// tree.
-		newLeaf := &LeafNode{Path: currNode.Path.AppendPath(redundantLeaf.Path), Value: redundantLeaf.Value}
+		newLeaf := NewLeafNode(currNode.Path.AppendPath(redundantLeaf.Path), redundantLeaf.Value)
 		t.Nodes[currPrefix.String()] = newLeaf
 		t.Nodes[currPrefix.AppendPath(currNode.Path).String()] = NullNode{}
 		return nodeUpdated, newLeaf
@@ -251,7 +252,7 @@ func updateChildOfExtensionNode(t *Tree, currPrefix, currPostfix Path, currNode 
 		// need to merge it with the current extension node into a
 		// larger extension node. We also remove the newly formed one
 		// from the tree.
-		newExtension := &ExtensionNode{Path: currNode.Path, Child: redundantExtension.Child}
+		newExtension := NewExtensionNode(currNode.Path, redundantExtension.Child)
 		t.Nodes[currPrefix.String()] = newExtension
 		t.Nodes[currPrefix.AppendPath(currNode.Path).String()] = NullNode{}
 		return nodeUpdated, newExtension
@@ -290,12 +291,18 @@ func updateBesideExtensionPath(t *Tree, currPrefix, currPostfix Path, currNode *
 	// to work for both cases.
 	//
 	// Creation of an extension node and a branch node
-	truncatedCurrExtension := &ExtensionNode{Path: currNode.Path[1+len(commonPrefix):], Child: currNode.Child}
+	truncatedCurrExtension := NewExtensionNode(currNode.Path[1+len(commonPrefix):], currNode.Child)
 	truncatedCurrLeafPrefix := currPrefix.AppendPath(currNode.Path[:1+len(commonPrefix)])
 	t.Nodes[truncatedCurrLeafPrefix.String()] = truncatedCurrExtension
+	if len(currNode.Path) <= 1+len(commonPrefix) {
+		panic("extension with a terminated path on a branch; it never happens on Ethereum")
+	}
 	//
 	// Inserting the new leaf
-	newLeaf := &LeafNode{Path: currPostfix[1+len(commonPrefix):], Value: newValue}
+	if len(currPostfix) <= 1+len(commonPrefix) {
+		panic("leaf with a terminated path on a branch; it never happens on Ethereum")
+	}
+	newLeaf := NewLeafNode(currPostfix[1+len(commonPrefix):], newValue)
 	newLeafPrefix := currPrefix.AppendPath(currPostfix[:1+len(commonPrefix)])
 	t.Nodes[newLeafPrefix.String()] = newLeaf
 	//
@@ -312,7 +319,7 @@ func updateBesideExtensionPath(t *Tree, currPrefix, currPostfix Path, currNode *
 		return nodeUpdated, newBranch
 	}
 
-	newExtensionNode := &ExtensionNode{Path: commonPrefix, Child: newBranch}
+	newExtensionNode := NewExtensionNode(commonPrefix, newBranch)
 	t.Nodes[currPrefix.String()] = newExtensionNode
 	return nodeUpdated, newExtensionNode
 }
@@ -375,7 +382,7 @@ func updateBranchNode(t *Tree, currPrefix, currPostfix Path, currNode *BranchNod
 		case *LeafNode:
 			newPrefix := currPrefix.AppendPath(remPos)
 			newPostfix := remPos[:].AppendPath(remNode.Path)
-			newLeaf := &LeafNode{Path: newPostfix, Value: remNode.Value}
+			newLeaf := NewLeafNode(newPostfix, remNode.Value)
 			t.Nodes[newPrefix.String()] = NullNode{}
 			t.Nodes[currPrefix.String()] = newLeaf
 			return nodeUpdated, newLeaf
@@ -383,13 +390,13 @@ func updateBranchNode(t *Tree, currPrefix, currPostfix Path, currNode *BranchNod
 		case *ExtensionNode:
 			newPrefix := currPrefix.AppendPath(remPos)
 			newPostfix := remPos[:].AppendPath(remNode.Path)
-			newExtension := &ExtensionNode{Path: newPostfix, Child: remNode.Child}
+			newExtension := NewExtensionNode(newPostfix, remNode.Child)
 			t.Nodes[newPrefix.String()] = NullNode{}
 			t.Nodes[currPrefix.String()] = newExtension
 			return nodeUpdated, newExtension
 
 		case *BranchNode:
-			newExtension := &ExtensionNode{Path: remPos, Child: remNode}
+			newExtension := NewExtensionNode(remPos, remNode)
 			t.Nodes[currPrefix.String()] = newExtension
 			return nodeUpdated, newExtension
 

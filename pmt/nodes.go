@@ -27,17 +27,9 @@ type (
 
 	// BranchNode is a full node of the Patricia Merkle tree.
 	BranchNode struct {
-		// Children is the list of child nodes.
-		Children [16]PmtHashable
-		// Last is the last item of the node. It is not a child, it is a value
-		// set to a non-empty value when the node is a terminator node.  This
-		// can happen when the node store a value with with a key "0xabc", but
-		// the tree also stores values at "0xabcd" and "0xabce". In this case,
-		// the node "0xabc" is a branch node because it has 2 children but also
-		// a terminator node because it stores a leaf value.
-		//
-		// If not used, it will be a NullNode.
-		Last PmtHashable
+		// Children is the list of child nodes. The last item is the nodes
+		// terminator value.
+		Children [17]PmtHashable
 		// cachedHash is the cached value of the hash of the node.
 		cachedHash []byte
 	}
@@ -71,13 +63,43 @@ type (
 
 // NewBranchNode returns an empty branch node. Where all the nodes are Null.
 func NewBranchNode() *BranchNode {
-	new := &BranchNode{
-		Last: NullNode{},
-	}
+	new := &BranchNode{}
 	for i := range new.Children {
 		new.Children[i] = NullNode{}
 	}
 	return new
+}
+
+// NewExtensionNode creates a new extension node and validates that its path
+// is non-empty.
+func NewExtensionNode(path Path, child PmtHashable) *ExtensionNode {
+
+	if len(path) == 0 {
+		panic("extension with an empty path")
+	}
+
+	return &ExtensionNode{
+		Path:  path,
+		Child: child,
+	}
+}
+
+// NewLeafNode creates a new leaf node and validates that its path has length
+// at least 1 and is terminated by an 0x10 byte.
+func NewLeafNode(path Path, value []byte) *LeafNode {
+
+	if len(path) == 0 {
+		panic("leaf with an empty path")
+	}
+
+	if path[len(path)-1] != 0x10 {
+		panic("leaf with a non-terminated path")
+	}
+
+	return &LeafNode{
+		Path:  path,
+		Value: value,
+	}
 }
 
 // HashForPmt implements PmtHashable. For the null node, the "hash" is just the
@@ -97,7 +119,7 @@ func (n *LeafNode) HashForPmt() []byte {
 		return n.cachedHash
 	}
 
-	compactKey := compactPath[LeafNode](n.Path)
+	compactKey := compactPath(n.Path)
 	childrenHash := n.Value
 
 	// The RLP encoding phase
@@ -132,7 +154,7 @@ func (n *ExtensionNode) HashForPmt() []byte {
 		return n.cachedHash
 	}
 
-	compactKey := compactPath[ExtensionNode](n.Path)
+	compactKey := compactPath(n.Path)
 	childrenHash := n.Child.HashForPmt()
 
 	// The RLP encoding phase
@@ -174,9 +196,6 @@ func (n *BranchNode) HashForPmt() []byte {
 		writeChildRlp(&buf, encodedChild)
 	}
 
-	encodedLast := n.Last.HashForPmt()
-	writeChildRlp(&buf, encodedLast)
-
 	buf.ListEnd(index)
 	rlpEncodedLeaf := buf.ToBytes()
 	buf.Flush()
@@ -204,19 +223,29 @@ func (n *BranchNode) Prettify(nIndent int, prefix string) {
 // compactPath returns the compact form of a path for "forNode". The function
 // derives the proper prefix from the type of "forNode" (either a *[LeafNode] or
 // an *[ExtensionNode]).
-func compactPath[T LeafNode | ExtensionNode](path Path) Path {
+func compactPath(path Path) []byte {
 
-	prefix := getShortPathEncodingPrefix[T](len(path))
-	res := make(Path, (len(path)+2)/2)
-	res[0] = prefix << 4
+	var (
+		isLeaf = path[len(path)-1] == 0x10
+		prefix byte
+	)
+
+	if isLeaf {
+		path = path[:len(path)-1]
+		prefix |= 0x20
+	}
 
 	if len(path)%2 == 1 {
-		res[0] |= path[0]
+		prefix |= 0x10
+		prefix |= path[0]
 		path = path[1:]
 	}
 
-	for i := 0; i < len(res)-1; i++ {
-		res[i+1] = (path[2*i] << 4) | path[2*i+1]
+	res := make([]byte, 1+len(path)/2)
+	res[0] = prefix
+
+	for i := 0; i < len(path); i += 2 {
+		res[1+i/2] = (path[i] << 4) | path[i+1]
 	}
 
 	return res
@@ -224,21 +253,17 @@ func compactPath[T LeafNode | ExtensionNode](path Path) Path {
 
 // getShortPathEncodingPrefix derives the encoding prefix for the short path
 // encoding of a node.
-func getShortPathEncodingPrefix[T LeafNode | ExtensionNode](pathLen int) byte {
+func getShortPathEncodingPrefix(path Path) byte {
 
 	prefix := byte(0)
-	var zt T
+	isLeaf := path[len(path)] == 16
 
-	switch any(zt).(type) {
-	case LeafNode:
+	if isLeaf {
+		path = path[:len(path)-1]
 		prefix |= 0b10
-	case ExtensionNode:
-		prefix |= 0b00
-	default:
-		panic("unknown node type")
 	}
 
-	if pathLen%2 == 1 {
+	if len(path)%2 == 1 {
 		prefix |= 0b01
 	}
 
@@ -302,9 +327,6 @@ func areSameBytes(b1, b2 []byte) bool {
 // countNonNullChildren returns the number of children that are not NullNodes.
 func countNonNullChildren(n *BranchNode) int {
 	var count int
-	if !isNullNode(n.Last) {
-		count++
-	}
 	for _, child := range n.Children {
 		if !isNullNode(child) {
 			count++

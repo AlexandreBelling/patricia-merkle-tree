@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/go-playground/assert/v2"
 )
@@ -24,24 +25,12 @@ func (t TestLeafValue) Prettify(nIndent int, prefix string) {
 	fmt.Printf(strings.Repeat("\t", nIndent)+"value: %x\n", t)
 }
 
-func leftPaddedKey(hexString string) [32]byte {
-	var res [32]byte
+func keyFromHexString(hexString string) []byte {
 	b, err := hex.DecodeString(hexString)
 	if err != nil {
 		panic(err)
 	}
-	copy(res[32-len(b):], b)
-	return res
-}
-
-func rightPaddedKey(hexString string) [32]byte {
-	var res [32]byte
-	b, err := hex.DecodeString(hexString)
-	if err != nil {
-		panic(err)
-	}
-	copy(res[:len(b)], b)
-	return res
+	return b
 }
 
 func randBytes(rng *rand.Rand, n int) []byte {
@@ -55,27 +44,28 @@ func TestConsistencyWithGeth(t *testing.T) {
 	rng := rand.New(rand.NewSource(0))
 
 	tests := []struct {
-		key   [32]byte
+		key   []byte
 		value []byte
 	}{
-		{leftPaddedKey("12345678"), randBytes(rng, 0)},
-		{leftPaddedKey("12346678"), randBytes(rng, 1)},
-		{leftPaddedKey("12347678"), randBytes(rng, 2)},
-		{leftPaddedKey("12348678"), randBytes(rng, 30)},
-		{leftPaddedKey("12349678"), randBytes(rng, 31)},
-		{leftPaddedKey("1234a678"), randBytes(rng, 32)},
-		{leftPaddedKey("1234b678"), randBytes(rng, 33)},
-		{leftPaddedKey("1234c678"), randBytes(rng, 34)},
-		{leftPaddedKey("1234d678"), randBytes(rng, 64)},
-		{rightPaddedKey("12345678"), randBytes(rng, 0)},
-		{rightPaddedKey("12346678"), randBytes(rng, 1)},
-		{rightPaddedKey("12347678"), randBytes(rng, 2)},
-		{rightPaddedKey("12348678"), randBytes(rng, 30)},
-		{rightPaddedKey("12349678"), randBytes(rng, 31)},
-		{rightPaddedKey("1234a678"), randBytes(rng, 32)},
-		{rightPaddedKey("1234b678"), randBytes(rng, 33)},
-		{rightPaddedKey("1234c678"), randBytes(rng, 34)},
-		{rightPaddedKey("1234d678"), randBytes(rng, 64)},
+		{keyFromHexString("00000012346678"), randBytes(rng, 1)},
+		{keyFromHexString("00000012347678"), randBytes(rng, 2)},
+		{keyFromHexString("00000012348678"), randBytes(rng, 30)},
+		{keyFromHexString("00000012349678"), randBytes(rng, 31)},
+		{keyFromHexString("0000001234a678"), randBytes(rng, 32)},
+		{keyFromHexString("0000001234b678"), randBytes(rng, 33)},
+		{keyFromHexString("0000001234c678"), randBytes(rng, 34)},
+		{keyFromHexString("0000001234d678"), randBytes(rng, 64)},
+		{keyFromHexString("1234667801"), randBytes(rng, 1)},
+		{keyFromHexString("1234767802"), randBytes(rng, 2)},
+		{keyFromHexString("1234867803"), randBytes(rng, 30)},
+		{keyFromHexString("1234967804"), randBytes(rng, 31)},
+		{keyFromHexString("1234a67805"), randBytes(rng, 32)},
+		{keyFromHexString("1234b67806"), randBytes(rng, 33)},
+		{keyFromHexString("1234c67807"), randBytes(rng, 34)},
+		{keyFromHexString("1234d67808"), randBytes(rng, 64)},
+		{keyFromHexString("1234d67809"), randBytes(rng, 64)},
+		{keyFromHexString("1234d6780a"), randBytes(rng, 64)},
+		{keyFromHexString("1234d6780b"), randBytes(rng, 64)},
 	}
 
 	for i := range tests {
@@ -85,8 +75,12 @@ func TestConsistencyWithGeth(t *testing.T) {
 			tree := NewTree()
 
 			for j := 0; j <= i; j++ {
-				sTrie.Update(tests[j].key[:], tests[j].value)
+				fmt.Printf("====== key: %x, value: %x\n", tests[j].key, tests[j].value)
+				if err := sTrie.Update(tests[j].key[:], tests[j].value); err != nil {
+					t.Fatalf("geth error: %v", err.Error())
+				}
 				tree.SetLeaf(tests[j].key, tests[j].value)
+				fmt.Println("=====================")
 			}
 
 			testedHash := tree.GetRootHash()
@@ -95,10 +89,24 @@ func TestConsistencyWithGeth(t *testing.T) {
 			assert.Equal(t, witnessHash, common.Hash(testedHash))
 		})
 
+		fmt.Println("+++++++++++++++++++++++++++++++")
+
 		if !ok {
 			t.Fatalf("failed at step %v/%v", i, len(tests))
 		}
 	}
+}
+
+func TestReceiptTree(t *testing.T) {
+
+	l := make(types.Receipts, 10000)
+	for i := range l {
+		l[i] = &types.Receipt{}
+	}
+
+	st := trie.NewStackTrie(nil)
+	_ = types.DeriveSha(l, st)
+	t.Fail()
 }
 
 func TestExpandPath(t *testing.T) {
@@ -116,7 +124,7 @@ func TestExpandPath(t *testing.T) {
 
 		var (
 			path   = hexutil.MustDecode(tc.path)
-			res    = expandPath([32]byte(path))
+			res    = expandPath(path)
 			resHex = fmt.Sprintf("%x", []byte(res))
 		)
 
