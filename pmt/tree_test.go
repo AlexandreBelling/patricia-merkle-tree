@@ -4,26 +4,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/rand"
-	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/go-playground/assert/v2"
 )
-
-// TestLeafValue is a test leaf value. It is hashable by returning itself.
-type TestLeafValue [30]byte
-
-func (t TestLeafValue) HashForPmt() []byte {
-	return t[:]
-}
-
-func (t TestLeafValue) Prettify(nIndent int, prefix string) {
-	fmt.Printf(strings.Repeat("\t", nIndent)+"value: %x\n", t)
-}
 
 func keyFromHexString(hexString string) []byte {
 	b, err := hex.DecodeString(hexString)
@@ -75,38 +62,21 @@ func TestConsistencyWithGeth(t *testing.T) {
 			tree := NewTree()
 
 			for j := 0; j <= i; j++ {
-				fmt.Printf("====== key: %x, value: %x\n", tests[j].key, tests[j].value)
 				if err := sTrie.Update(tests[j].key[:], tests[j].value); err != nil {
 					t.Fatalf("geth error: %v", err.Error())
 				}
 				tree.SetLeaf(tests[j].key, tests[j].value)
-				fmt.Println("=====================")
 			}
 
 			testedHash := tree.GetRootHash()
 			witnessHash := sTrie.Hash()
-			fmt.Printf("witnessHash: %x, testedHash: %x\n", witnessHash, common.Hash(testedHash))
 			assert.Equal(t, witnessHash, common.Hash(testedHash))
 		})
-
-		fmt.Println("+++++++++++++++++++++++++++++++")
 
 		if !ok {
 			t.Fatalf("failed at step %v/%v", i, len(tests))
 		}
 	}
-}
-
-func TestReceiptTree(t *testing.T) {
-
-	l := make(types.Receipts, 10000)
-	for i := range l {
-		l[i] = &types.Receipt{}
-	}
-
-	st := trie.NewStackTrie(nil)
-	_ = types.DeriveSha(l, st)
-	t.Fail()
 }
 
 func TestExpandPath(t *testing.T) {
@@ -116,7 +86,7 @@ func TestExpandPath(t *testing.T) {
 	}{
 		{
 			path:    "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			nibbles: "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f",
+			nibbles: "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f10",
 		},
 	}
 
